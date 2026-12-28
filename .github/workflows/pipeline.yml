@@ -16,8 +16,14 @@ jobs:
         run: |
           X=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -1)
           if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
+      # Mac Catalyst: PHLivePhoto.request findes kun i iOS-udgaven af Photos
       - name: Byg
-        run: swiftc -O -swift-version 5 -o /tmp/pipeline ios/PhotoTurn/Model/*.swift ios/PhotoTurn/Clip/*.swift ios/Tests/Pipeline/main.swift
+        run: |
+          SDK=$(xcrun --sdk macosx --show-sdk-path)
+          swiftc -O -swift-version 5 -sdk "$SDK" -target arm64-apple-ios18.0-macabi \
+            -Fsystem "$SDK/System/iOSSupport/System/Library/Frameworks" -I "$SDK/System/iOSSupport/usr/lib/swift" \
+            -L "$SDK/System/iOSSupport/usr/lib/swift" -Xlinker -F"$SDK/System/iOSSupport/System/Library/Frameworks" \
+            -o /tmp/pipeline ios/PhotoTurn/Model/*.swift ios/PhotoTurn/Clip/*.swift ios/Tests/Pipeline/main.swift
       - name: Kør
         run: /tmp/pipeline ios/Tests/Pipeline/klip.mp4 ios/PhotoTurn/Resources/Cards /tmp/ud
       - uses: actions/upload-artifact@v4
