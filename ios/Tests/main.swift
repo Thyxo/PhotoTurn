@@ -204,57 +204,70 @@ do {
     check((try? HomeSetupFile.parse(Data("{\"type\":\"x\"}".utf8))) == nil, "hjemmeskærm: forkert fil afvises")
 }
 
-// 3d. Tegnepad i kameraet: kulør-swipe og tegnet værdi
+// 3d. Det tilskueren nævner: dato og kort
 do {
-    check(SketchInput.suit([P2(100, 300), P2(102, 200), P2(101, 120)]) == "H", "swipe op = hjerter")
-    check(SketchInput.suit([P2(300, 200), P2(150, 205)]) == "C", "swipe venstre = klør")
-    check(SketchInput.suit([P2(50, 200), P2(220, 190)]) == "S", "swipe højre = spar")
-    check(SketchInput.suit([P2(100, 100), P2(110, 260)]) == "D", "swipe ned = ruder")
-    check(SketchInput.suit([P2(100, 100), P2(120, 130)]) == nil, "kort strøg er ikke en kulør")
-    check(SketchInput.suit([P2(0, 0), P2(100, 100), P2(0, 200)]) == nil, "krumt strøg er ikke en kulør")
-
-    // skabelonerne tegnet lidt skævt, strakt, drejet og bølget (som en hånd) genkendes alle
-    func hand(_ strokes: [[P2]], _ k: Int) -> [[P2]] {
-        let sh = [0.12, -0.1, 0.05][k % 3], sx = [1.15, 0.85, 1.0][k % 3] * 140, sy = 150.0, rot = [0.08, -0.06, 0.0][k % 3]
-        return strokes.map { st in
-            var pts: [P2] = []
-            for i in 0..<st.count {
-                pts.append(st[i])
-                if i + 1 < st.count { for j in 1..<4 { pts.append(st[i] + (st[i + 1] - st[i]) * (Double(j) / 4)) } }
-            }
-            return pts.map { p in
-                let x = (p.x + sh * p.y) * sx, y = p.y * sy
-                let q = P2(x * cos(rot) - y * sin(rot), x * sin(rot) + y * cos(rot))
-                return P2(q.x + 3 * sin(q.y * 0.04 + Double(k)), q.y + 3 * sin(q.x * 0.035 + 1))
-            }
-        }
+    var cal = Calendar(identifier: .gregorian)
+    cal.timeZone = TimeZone(identifier: "Europe/Copenhagen")!
+    func d(_ y: Int, _ m: Int, _ dd: Int, _ h: Int = 12) -> Date { cal.date(from: DateComponents(year: y, month: m, day: dd, hour: h))! }
+    let now = d(2026, 12, 28, 18)
+    let cases: [(String, Date?)] = [
+        ("14. juni 2024", d(2024, 6, 14)), ("14 juni 24", d(2024, 6, 14)), ("14/6-24", d(2024, 6, 14)), ("14.06.2024", d(2024, 6, 14)),
+        ("140624", d(2024, 6, 14)), ("14062024", d(2024, 6, 14)), ("1406", d(2026, 6, 14)), ("d. 3 maj", d(2026, 5, 3)),
+        ("30. december", d(2025, 12, 30)), ("juni 2025", d(2025, 6, 15)), ("June 14, 2024", d(2024, 6, 14)), ("29. februar", d(2024, 2, 29)),
+        ("31. juni 2024", nil), ("14. juni 2030", nil), ("hjerter 7", nil), ("9999", nil), ("marie", nil), ("Paris", nil), ("12", nil), ("", nil),
+    ]
+    for (t, w) in cases {
+        let r = DateText.parse(t, now: now, calendar: cal)
+        check(r == w, "dato \"\(t)\" → \(String(describing: r))")
     }
-    var wrong: [String] = []
-    for k in 0..<3 {
-        for (v, sh) in Glyphs.shapes {
-            let r = Glyphs.recognize(hand(sh, k))
-            if r?.value != v { wrong.append("\(Glyphs.name(v))→\(r.map { Glyphs.name($0.value) } ?? "-")") }
-        }
-    }
-    check(wrong.isEmpty, "alle værdier genkendes (\(wrong.joined(separator: " ")))")
+    func wish(_ t: String) -> Wish { Wish.parse(t, now: now, calendar: cal) }
+    check(wish("hjerter konge") == Wish(card: Card(13, .hearts), date: nil), "kun kort")
+    check(wish("hjerter konge 14. juni 2024") == Wish(card: Card(13, .hearts), date: d(2024, 6, 14)), "kort og dato")
+    check(wish("14 juni 2024, klør 7") == Wish(card: Card(7, .clubs), date: d(2024, 6, 14)), "dato og kort")
+    check(wish("14 juni 2024") == Wish(card: nil, date: d(2024, 6, 14)), "kun dato")
+    check(wish("vejret i morgen") == Wish(card: nil, date: nil), "almindelig søgning gør intet")
 
-    // forløbet: kulør, så værdien, så kortet; derefter klar til et nyt
-    var pad = SketchInput()
-    check(pad.add([P2(200, 400), P2(200, 250)], at: 0) == "H", "pad: kulør valgt")
-    check(pad.waitingForValue, "pad: venter på værdi")
-    for st in hand(Glyphs.shapes.first { $0.0 == 12 }!.1, 0) { pad.add(st, at: 1) }
-    check(pad.finish() == "QH", "pad: tegnet Q efter swipe op = QH")
-    check(!pad.waitingForValue, "pad: klar til et nyt kort")
-    check(pad.add([P2(0, 0), P2(5, 5)], at: 2) == nil && !pad.waitingForValue, "pad: et prik uden kulør gør intet")
-    pad.add([P2(300, 100), P2(100, 100)], at: 3)
-    pad.add([P2(0, 0), P2(1, 1)], at: 20)       // for længe efter swipet: forfra
-    check(!pad.waitingForValue || pad.finish() != nil, "pad: timeout")
+    // 3e. Pladsen i biblioteket
+    let dates = [d(2024, 1, 1), d(2024, 6, 14, 9), d(2024, 6, 14, 15), d(2024, 6, 20), d(2026, 12, 27)]
+    let p = Placement.insert(dates, day: d(2024, 6, 14), calendar: cal, now: now)
+    check(p.index == 2 && p.date > dates[1] && p.date < dates[2], "mellem dagens egne fotos")
+    let e = Placement.insert(dates, day: d(2024, 6, 17), calendar: cal, now: now)
+    check(e.index == 3 && cal.isDate(e.date, inSameDayAs: d(2024, 6, 17)), "dag uden fotos")
+    let i = Placement.insert(dates, day: now, calendar: cal, now: now)
+    check(i.index == 5 && i.date <= now, "i dag: ikke i fremtiden")
+    let f0 = Placement.insert([], day: d(2024, 6, 17), calendar: cal, now: now)
+    check(f0.index == 0, "tomt bibliotek")
+}
 
-    // egne eksempler gemmes som JSON og bruges
-    let mine = [Glyphs.Sample(v: 7, s: [[P2(0, 0), P2(1, 0), P2(0.2, 1)]])]
-    let data = try! JSONEncoder().encode(mine)
-    let back = try! JSONDecoder().decode([Glyphs.Sample].self, from: data)
-    check(back == mine && Glyphs.templates(user: back).count == Glyphs.templates.count + 1, "egne eksempler gemmes")
+// 3f. Følger tilskueren
+do {
+    var f = Follower()
+    check(f.move(visible: 18000..<18045, target: 9000..<9045, cols: 5, zoomIn: false) == nil, "langt rul: ikke endnu")
+    check(f.move(visible: 9000..<9450, target: 9100..<9550, cols: 15, zoomIn: false) == nil, "små felter: ikke endnu")
+    let a = f.move(visible: 9000..<9450, target: 9200..<9245, cols: 5, zoomIn: true)
+    check(a != nil && (9200..<9245).contains(a!), "knib ind: midt i området")
+    check(f.move(visible: 9200..<9245, target: 9220..<9265, cols: 5, zoomIn: false) == nil, "bliver liggende, mens det ses")
+    check(f.move(visible: 9230..<9275, target: 9260..<9305, cols: 5, zoomIn: false) == nil && f.slot == a, "dukker ikke op igen lige efter")
+    let b = f.move(visible: 3000..<3045, target: 2970..<3015, cols: 5, zoomIn: false)
+    check(b != nil && (2970..<3000).contains(b!), "kort rul langt væk: i de nye rækker, ikke i dem der ses")
+    check(f.move(visible: 100..<145, target: 105..<108, cols: 5, zoomIn: false) == nil, "for få felter")
+}
+
+// 3g. Kortet i rummet
+do {
+    let cam = FlipCamera(w: 1080, h: 1440)
+    let p = CardPose(r: CardPose.rot(0.2, -0.9, 0.1), t: (0.1, -0.2, 2.6))
+    let q = cam.quad(p)!
+    let back = cam.quad(cam.pose(q)!)!
+    check(zip(q, back).allSatisfy { ($0 - $1).length < 0.01 }, "stilling → hjørner → stilling")
+    let v = p.delta(to: p.moved(0.05, 0.3, -0.02))
+    check(abs(v.y - 0.3) < 0.02 && abs(v.x - 0.05) < 0.02, "drejning mellem to billeder")
+    check(FlipTrack.usable(q) && !FlipTrack.usable([q[1], q[0], q[3], q[2]]), "bagsiden tæller ikke som forside")
+    let still = (0..<9).map { k in FlipTrack.Face(frame: k, quad: q.map { P2($0.x + (k % 2 == 0 ? 0.5 : -0.5), $0.y) }, score: 1) }
+    let s = FlipTrack.smooth(still)
+    check(abs(s[4].quad[0].x - q[0].x) < 0.25, "rystelser udjævnes")
+    let run = (0..<9).map { k in FlipTrack.Face(frame: k, quad: q.map { P2($0.x + Double(k) * 40, $0.y) }, score: 1) }
+    check(FlipTrack.smooth(run)[4].quad[0].x == run[4].quad[0].x, "hurtig bevægelse røres ikke")
 }
 
 // 4. Blandingen
