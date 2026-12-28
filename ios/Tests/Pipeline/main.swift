@@ -38,6 +38,26 @@ do {
         need(s != nil && abs(s! - 0.5) < 0.05, "still-tid \(String(describing: s))")
         let has = try await AVURLAsset(url: mov).loadTracks(withMediaType: .audio).count
         need(has == 1, "lyden er med")
+        // farver og plads: uden for kortet er intet ændret; på kortet er trykket det nye korts
+        let f = track.faces.last!
+        let was = Pixels.from(await ClipMaker.frame(clip, f.frame)!), now = Pixels.from(await ClipMaker.frame(mov, f.frame)!)
+        let xs = f.quad.map(\.x), ys = f.quad.map(\.y)
+        let bx = Int(xs.min()! - 20)...Int(xs.max()! + 20), by = Int(ys.min()! - 20)...Int(ys.max()! + 20)
+        var off = 0.0, n = 0.0, red = 0, dark = 0, white = 0
+        for y in stride(from: 0, to: was.h, by: 3) {
+            for x in stride(from: 0, to: was.w, by: 3) {
+                let k = (y * was.w + x) * 4
+                if bx.contains(x) && by.contains(y) {
+                    let r = Int(now.px[k]), g = Int(now.px[k + 1]), b = Int(now.px[k + 2])
+                    if r > g + 70 && r > b + 50 { red += 1 }
+                    if max(r, g, b) < 90 { dark += 1 }
+                    if min(r, g, b) > 165 { white += 1 }
+                } else { for c in 0..<3 { off += abs(Double(was.px[k + c]) - Double(now.px[k + c])); n += 1 } }
+            }
+        }
+        need(off / n < 3, String(format: "billedet omkring kortet er uændret (%.2f)", off / n))
+        print("  rød \(red), mørk \(dark), hvid \(white)")
+        need(name == "ord" ? red < white / 40 : red > white / 40, "det rigtige tryk er på kortet")
         let live: PHLivePhoto? = await withCheckedContinuation { c in
             var done = false
             PHLivePhoto.request(withResourceFileURLs: [still, mov], placeholderImage: nil, targetSize: .zero, contentMode: .aspectFit) { l, i in
