@@ -293,7 +293,7 @@ struct HomeEditor: View {
         let geo = draft.geo
         let occ = await Task.detached { geo.occupancy(Pixels.from(cg, paper: 0)) }.value
         draft.full[i] = img
-        if let occ, i < draft.geo.occupied.count { draft.geo.occupied[i] = occ }
+        if i < draft.geo.occupied.count { draft.geo.occupied[i] = occ }
         if let n = draft.geo.notes, n.page == i, !draft.geo.hasIcon(page: i, HomeGeo.Cell(row: n.row, col: n.col)) { draft.geo.notes = nil }
         message = "Side \(i + 1) udskiftet – tryk Gem og brug."
     }

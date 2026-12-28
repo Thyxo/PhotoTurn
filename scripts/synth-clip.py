@@ -1,9 +1,9 @@
 # syntetisk klip: hånd vender et kort (bagside -> forside), med sløring, støj, lys. synth.py ud kort seed [vend_sek] [tommel]
 import cv2,numpy as np,sys,json,glob,os,subprocess
 out,card,seed=sys.argv[1],sys.argv[2],int(sys.argv[3]); dur=float(sys.argv[4]) if len(sys.argv)>4 else .55
-rng=np.random.default_rng(seed); C='/home/claude/PhotoTurn/ios/PhotoTurn/Resources/Cards/'
+rng=np.random.default_rng(seed); R=os.path.join(os.path.dirname(os.path.abspath(__file__)),'../ios/PhotoTurn/Resources/'); C=R+'Cards/'
 W,H,N=1080,1440,84
-pool=sorted(glob.glob('/home/claude/PhotoTurn/ios/PhotoTurn/Resources/Pool/*.jpg'))
+pool=sorted(glob.glob(R+'Pool/*.jpg'))
 bg=cv2.imread(pool[seed*37%len(pool)]); s=max(W/bg.shape[1],H/bg.shape[0]); bg=cv2.resize(bg,None,fx=s*1.05,fy=s*1.05,interpolation=cv2.INTER_CUBIC)[:H,:W]
 bg=cv2.GaussianBlur(bg,(0,0),2.5).astype(np.float32)/255*.8
 def art(n):
