@@ -40,9 +40,9 @@ struct Follower {
         let screen = target.count
         if let s = slot {
             if target.contains(s) || (!zoomIn && visible.contains(s)) { return nil }
-            // først når de er langt væk fra det sted, hvor det lå
+            // ved rul først, når de er langt væk fra det sted, hvor det lå (ved knib ind var felterne for små til at huske)
             let mid = (target.lowerBound + target.upperBound) / 2
-            if abs(mid - s) < screen * 4 { return nil }
+            if !zoomIn && abs(mid - s) < screen * 4 { return nil }
         }
         let way = abs(target.lowerBound - visible.lowerBound)
         if !zoomIn && way > screen * 3 / 2 { return nil }

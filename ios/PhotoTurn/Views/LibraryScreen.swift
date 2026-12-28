@@ -40,7 +40,7 @@ struct LibraryScreen: View {
                     .font(.system(size: 35, weight: .bold))
                     .foregroundStyle(.white)
                     .contentShape(Rectangle())
-                    .onLongPressGesture(minimumDuration: 0.5) { app.cardListOpen = true }
+                    .onLongPressGesture(minimumDuration: 0.5) { app.chooserOpen = true }
                 Text(app.subtitle.isEmpty ? " " : app.subtitle)
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(.white)

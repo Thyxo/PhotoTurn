@@ -1,7 +1,6 @@
 // Siderne i fremviseren (UIKit, som Fotos selv): bladr vandret, zoom på hver side, træk ned for at lukke.
 // En zoomet side ruller selv, til kanten er nået, og så bladres der videre (indlejrede UIScrollViews).
-// Billedet med kortet: fotoet + kortet som lag ovenpå (Trick.view). Swipes der over kortet, står billedet stille
-// (ingen bladring eller træk-ned), mens kortet forsvinder (fake → ægte) eller kommer frem.
+// Hold fingeren på et Live Photo: det afspilles, og imens bladres der ikke. Gælder både dine egne og billedet med kortet.
 import SwiftUI
 import UIKit
 
@@ -43,9 +42,8 @@ struct PhotoPager: UIViewRepresentable {
     func updateUIView(_ cv: PagerView, context: Context) {
         let c = context.coordinator
         c.parent = self
-        // læses her, så SwiftUI opdaterer siderne, når billedet med kortet ændrer sig
-        let t = app.trick
-        _ = (t.view, app.rev)
+        // læses her, så SwiftUI opdaterer siderne, når filmen med kortet er klar
+        _ = (app.trick.movie, app.rev)
         if c.count != app.tiles.count {
             c.count = app.tiles.count
             cv.reloadData()
@@ -89,13 +87,12 @@ struct PhotoPager: UIViewRepresentable {
             let z = cell.zoom
             z.onTap = { [weak self] in self?.parent.onTap() }
             z.onZoom = { v in app.viewerZoomed = v }
-            z.onRevealed = { app.trick.revealDone() }
-            if let v = app.trick.view, v.src == src {
-                cell.show(src: src, trick: true)
-                z.set(base: v.base, aspect: v.aspect, overlay: v.overlay, swipe: v.swipe)
-            } else {
-                cell.show(src: src, trick: false)
+            z.silent = !app.s.sound
+            if src == trickSrc {
+                // stillbilledet er altid det samme; kun filmen skifter
+                z.clip = app.trick.movie.map { ZoomPhotoUIView.Clip(movie: $0, live: app.trick.live, freeze: app.s.hold) }
             }
+            cell.show(src: src)
         }
 
         // MARK: Bladring
@@ -128,8 +125,8 @@ struct PhotoPager: UIViewRepresentable {
             let v = pan.velocity(in: cv)
             guard v.y > 0, abs(v.y) > abs(v.x) * 1.2 else { return false }
             let ip = IndexPath(item: cv.page, section: 0)
-            if let cell = cv.cellForItem(at: ip) as? PhotoCell, cell.zoom.isZoomed || cell.zoom.holdingCard { return false }
-            return !cv.holdingCard
+            if let cell = cv.cellForItem(at: ip) as? PhotoCell, cell.zoom.isZoomed || cell.zoom.playing { return false }
+            return !cv.playing
         }
     }
 }
@@ -151,14 +148,14 @@ final class PagerView: UICollectionView {
         }
     }
 
-    /// En finger er på det skjulte kort på en af siderne
-    var holdingCard: Bool {
-        visibleCells.contains { ($0 as? PhotoCell)?.zoom.holdingCard == true }
+    /// Et Live Photo spiller under fingeren
+    var playing: Bool {
+        visibleCells.contains { ($0 as? PhotoCell)?.zoom.playing == true }
     }
 
-    /// Bladring venter, mens en finger er på det skjulte kort
+    /// Bladring venter imens
     override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-        if g === panGestureRecognizer && holdingCard { return false }
+        if g === panGestureRecognizer && playing { return false }
         return super.gestureRecognizerShouldBegin(g)
     }
 
@@ -189,24 +186,30 @@ final class PhotoCell: UICollectionViewCell {
         zoom.resetZoom()
     }
 
-    func show(src s: Int32, trick: Bool) {
+    func show(src s: Int32) {
         if s != src {
             src = s
             full = nil
             task?.cancel()
             task = nil
             zoom.resetZoom()
+            if s != trickSrc { zoom.clip = nil }
         }
-        guard !trick else { task?.cancel(); task = nil; return }
         let store = ImageStore.shared
-        zoom.set(base: full ?? store.big(s) ?? store.small(s), aspect: store.aspect(s), overlay: nil)
+        zoom.set(base: full ?? store.big(s) ?? store.small(s), aspect: store.aspect(s))
         if full == nil && task == nil {
             let px = UIScreen.main.bounds.height * UIScreen.main.scale
             task = Task { [weak self] in
                 let img = await store.full(s, screenPx: px)
-                guard let self, !Task.isCancelled, self.src == s, let img else { return }
-                self.full = img
-                self.zoom.set(base: img, aspect: store.aspect(s), overlay: nil)
+                guard let self, !Task.isCancelled, self.src == s else { return }
+                if let img {
+                    self.full = img
+                    self.zoom.set(base: img, aspect: store.aspect(s))
+                }
+                // dine egne Live Photos kan også afspilles
+                guard s < 0, store.isLive(s), let a = RealPhotos.shared.asset(Int(-s - 1)),
+                      let l = await RealPhotos.shared.livePhoto(a, px: px), !Task.isCancelled, self.src == s else { return }
+                self.zoom.clip = .init(movie: nil, live: l, freeze: false)
             }
         }
     }

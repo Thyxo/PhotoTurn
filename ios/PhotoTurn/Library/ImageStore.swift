@@ -1,25 +1,39 @@
-// Billeder til gitteret og fremviseren. src >= 0 = puljen, src < 0 = ægte foto nr. -src-1.
+// Billeder til gitteret og fremviseren. src >= 0 = puljen, src < 0 = eget foto nr. -src-1 (ældste = -1),
+// trickSrc = billedet med kortet.
 import Photos
 import UIKit
 
 final class ImageBox { let image: CGImage; init(_ i: CGImage) { image = i } }
 
-/// Miniaturer af billedet med kortet, når kortet er skiftet (trådsikker; læses af gitteret og fremviseren)
-final class TrickThumbs {
-    static let shared = TrickThumbs()
+let trickSrc = Int32.max
+
+/// Stillbilledet med kortets bagside (trådsikkert; læses af gitteret og fremviseren). Det er det samme for alle kort.
+final class TrickStill {
+    static let shared = TrickStill()
     private let lock = NSLock()
-    private var src: Int32?
     private var small: CGImage?
     private var big: CGImage?
+    private var full: CGImage?
 
-    func set(src: Int32?, small: CGImage?, big: CGImage?) {
-        lock.lock(); self.src = src; self.small = small; self.big = big; lock.unlock()
+    func set(_ full: CGImage?) {
+        let b = full.flatMap { Self.scale($0, 400) }, s = b.flatMap { Self.scale($0, 120) }
+        lock.lock(); self.full = full; big = b; small = s; lock.unlock()
     }
-    /// nil = ingen erstatning for dette billede
-    func get(_ s: Int32, big wantBig: Bool) -> CGImage? {
+    func get(big wantBig: Bool) -> CGImage? {
         lock.lock(); defer { lock.unlock() }
-        guard let src, src == s else { return nil }
-        return wantBig ? (big ?? small) : (small ?? big)
+        return wantBig ? big : small
+    }
+    var image: CGImage? { lock.lock(); defer { lock.unlock() }; return full }
+    var aspect: CGFloat { image.map { CGFloat($0.width) / CGFloat(max(1, $0.height)) } ?? 0.75 }
+
+    private static func scale(_ i: CGImage, _ side: CGFloat) -> CGImage? {
+        let k = min(1, side / CGFloat(min(i.width, i.height)))
+        let w = Int(CGFloat(i.width) * k), h = Int(CGFloat(i.height) * k)
+        guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        c.interpolationQuality = .high
+        c.draw(i, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return c.makeImage()
     }
 }
 
@@ -33,7 +47,7 @@ final class ImageStore {
     private let lock = NSLock()
     private let bigCache = NSCache<NSNumber, ImageBox>()
     private let realSmall = NSCache<NSNumber, ImageBox>()
-    private let queue = DispatchQueue(label: "rephoto.images", qos: .userInitiated, attributes: .concurrent)
+    private let queue = DispatchQueue(label: "phototurn.images", qos: .userInitiated, attributes: .concurrent)
     private var waiting: [String: [(CGImage?) -> Void]] = [:]
 
     let fullSession: URLSession = {
@@ -63,7 +77,7 @@ final class ImageStore {
     }
 
     func small(_ src: Int32) -> CGImage? {
-        if let t = TrickThumbs.shared.get(src, big: false) { return t }
+        if src == trickSrc { return TrickStill.shared.get(big: false) }
         if src >= 0 {
             lock.lock(); defer { lock.unlock() }
             let i = Int(src)
@@ -73,13 +87,13 @@ final class ImageStore {
     }
 
     func big(_ src: Int32) -> CGImage? {
-        if let t = TrickThumbs.shared.get(src, big: true) { return t }
+        if src == trickSrc { return TrickStill.shared.get(big: true) }
         return bigCache.object(forKey: NSNumber(value: src))?.image
     }
 
     /// Hent billedet asynkront; `done` kaldes på hovedtråden.
     func load(_ src: Int32, big: Bool, _ done: @escaping (CGImage?) -> Void) {
-        if let t = TrickThumbs.shared.get(src, big: big) { DispatchQueue.main.async { done(t) }; return }
+        if src == trickSrc { DispatchQueue.main.async { done(TrickStill.shared.get(big: big)) }; return }
         let key = "\(src)-\(big)"
         lock.lock()
         if waiting[key] != nil { waiting[key]!.append(done); lock.unlock(); return }
@@ -103,35 +117,40 @@ final class ImageStore {
         } else {
             let k = Int(-src - 1)
             let real = RealPhotos.shared
-            guard k < real.assets.count else { finish(nil); return }
+            guard let asset = real.asset(k) else { finish(nil); return }
             Task {
                 let px = CGFloat(big ? 400 : 120)
-                let img = await real.image(real.assets[k], px: px, quality: big)
+                let img = await real.image(asset, px: px, quality: big)
                 if let img { (big ? self.bigCache : self.realSmall).setObject(ImageBox(img), forKey: NSNumber(value: src)) }
                 finish(img)
             }
         }
     }
 
-    /// Billedformat (bredde/højde) til fremviseren
-    func aspect(_ src: Int32) -> CGFloat {
-        if src >= 0 { return Pool.shared.aspect(Int(src)) }
-        let k = Int(-src - 1)
-        guard k < RealPhotos.shared.assets.count else { return 1 }
-        let a = RealPhotos.shared.assets[k]
-        return a.pixelHeight > 0 ? CGFloat(a.pixelWidth) / CGFloat(a.pixelHeight) : 1
+    /// Biblioteket er læst igen: numrene kan pege på andre fotos
+    func forgetReal() {
+        realSmall.removeAllObjects()
+        bigCache.removeAllObjects()
     }
 
-    /// Live Photo? (kun de ægte fotos kan være det)
+    /// Billedformat (bredde/højde) til fremviseren
+    func aspect(_ src: Int32) -> CGFloat {
+        if src == trickSrc { return TrickStill.shared.aspect }
+        if src >= 0 { return Pool.shared.aspect(Int(src)) }
+        guard let a = RealPhotos.shared.asset(Int(-src - 1)), a.pixelHeight > 0 else { return 1 }
+        return CGFloat(a.pixelWidth) / CGFloat(a.pixelHeight)
+    }
+
+    /// Live Photo?
     func isLive(_ src: Int32) -> Bool {
+        if src == trickSrc { return true }
         guard src < 0 else { return false }
-        let k = Int(-src - 1)
-        guard k < RealPhotos.shared.assets.count else { return false }
-        return RealPhotos.shared.assets[k].mediaSubtypes.contains(.photoLive)
+        return RealPhotos.shared.asset(Int(-src - 1))?.mediaSubtypes.contains(.photoLive) ?? false
     }
 
     /// Fuldt billede til fremviseren. Puljen hentes fra Picsum (caches på disken).
     func full(_ src: Int32, screenPx: CGFloat) async -> CGImage? {
+        if src == trickSrc { return TrickStill.shared.image }
         if src >= 0 {
             let i = Int(src)
             let a = Pool.shared.aspect(i)
@@ -140,9 +159,8 @@ final class ImageStore {
             guard let (d, r) = try? await fullSession.data(from: url), (r as? HTTPURLResponse)?.statusCode == 200 else { return nil }
             return Self.downsample(data: d, px: 1600)
         }
-        let k = Int(-src - 1)
-        guard k < RealPhotos.shared.assets.count else { return nil }
-        return await RealPhotos.shared.image(RealPhotos.shared.assets[k], px: screenPx, quality: true, fit: true)
+        guard let a = RealPhotos.shared.asset(Int(-src - 1)) else { return nil }
+        return await RealPhotos.shared.image(a, px: screenPx, quality: true, fit: true)
     }
 
     static func downsample(url: URL, px: Int) -> CGImage? {

@@ -31,5 +31,5 @@ final class Pool {
     var count: Int { entries.count }
     func url(_ i: Int) -> URL { dir.appendingPathComponent(entries[i].f + ".jpg") }
     func picsumID(_ i: Int) -> Int { Int(entries[i].f.dropFirst()) ?? 0 }
-    func aspect(_ i: Int) -> CGFloat { CGFloat(max(0.2, entries[i].a)) }
+    func aspect(_ i: Int) -> CGFloat { entries.indices.contains(i) ? CGFloat(max(0.2, entries[i].a)) : 1 }
 }

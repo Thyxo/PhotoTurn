@@ -1,5 +1,5 @@
 // Fotogitteret (UIKit for at kunne vise ~3.000 felter): zoom-niveauer med knib, animeret skift med
-// fingeren som anker (som i Fotos), og farvetonen, der kun ses de yderste niveauer.
+// fingeren som anker (som i Fotos). `onHeading` fortæller, hvor gitteret er på vej hen, inden det ses.
 import SwiftUI
 import UIKit
 
@@ -7,7 +7,6 @@ final class TileView: UIView {
     var index = -1
     var src: Int32 = .min
     var isBig = false
-    let tintView = UIView()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -15,10 +14,6 @@ final class TileView: UIView {
         isUserInteractionEnabled = false
         layer.contentsGravity = .resizeAspectFill
         backgroundColor = UIColor(white: 0.5, alpha: 0.15)
-        tintView.frame = bounds
-        tintView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        tintView.isUserInteractionEnabled = false
-        addSubview(tintView)
     }
     required init?(coder: NSCoder) { fatalError() }
 }
@@ -49,18 +44,19 @@ final class GridLayer: UIView {
     }
 }
 
-final class GridView: UIScrollView {
+final class GridView: UIScrollView, UIScrollViewDelegate {
     var count: () -> Int = { 0 }
     var tileAt: (Int) -> Tile = { _ in Tile(src: 0) }
     /// felt + trykkets plads på skærmen (0…1)
     var onTap: (Int, CGPoint) -> Void = { _, _ in }
     var onInfo: (Int, Bool, Int) -> Void = { _, _, _ in }
     var dateAt: (Int) -> Date? = { _ in nil }
+    /// felterne der ses nu, felterne der ses om lidt, kolonner, knib ind?
+    var onHeading: (Range<Int>, Range<Int>, Int, Bool) -> Void = { _, _, _, _ in }
 
     private(set) var levels = [3, 5, 15, 30]
     private(set) var cols = 5
     var rev = -1
-    var trickRev = -1
     /// feltet der lige nu vises i fremviseren (skjules i gitteret, som i Fotos)
     var hiddenIndex: Int? { didSet { if hiddenIndex != oldValue { refreshHidden(oldValue) } } }
 
@@ -90,6 +86,7 @@ final class GridView: UIScrollView {
         contentInsetAdjustmentBehavior = .never
         alwaysBounceVertical = true
         showsHorizontalScrollIndicator = false
+        delegate = self
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(onPinch(_:)))
         addGestureRecognizer(pinch)
         let tap = UITapGestureRecognizer(target: self, action: #selector(onTapGesture(_:)))
@@ -162,9 +159,13 @@ final class GridView: UIScrollView {
         let n = count()
         let h = contentHeight(cols)
         if !keepPosition || abs(h - contentSize.height) > 0.5 {
+            let up = contentSize.height + contentInset.bottom - bounds.height - contentOffset.y     // afstand fra bunden
             for c in Array(layers.keys) { dropLayer(c) }
             applyGeometry()
-            if n > 0 && bounds.width > 0 { scrollToBottom(); didScrollToBottom = true }
+            if n > 0 && bounds.width > 0 {
+                if keepPosition && didScrollToBottom && up > 1 { contentOffset.y = max(-topInset(cols), maxOffsetY - up) } else { scrollToBottom() }
+                didScrollToBottom = true
+            }
         }
         sectionCache.removeAll()
         for (_, l) in layers {
@@ -301,12 +302,6 @@ final class GridView: UIScrollView {
         spare.append(t)
     }
 
-    func tintFactor(_ c: Int) -> CGFloat {
-        let lo: CGFloat = 5, hi = CGFloat(levels.last ?? 30)
-        guard CGFloat(c) > lo, hi > lo else { return 0 }
-        return pow(min(1, (CGFloat(c) - lo) / (hi - lo)), 1.4)
-    }
-
     private func configure(_ t: TileView, _ i: Int, cols c: Int) {
         let tile = tileAt(i)
         let wantBig = pitch(c) * scale > 110
@@ -334,12 +329,6 @@ final class GridView: UIScrollView {
         if n % c != 0 && i == lastRow - 1 { corners.insert(.layerMaxXMaxYCorner) }
         t.layer.maskedCorners = corners
         t.layer.cornerRadius = corners.isEmpty ? 0 : (c <= 5 ? 5 : 2)
-
-        let a = CGFloat(tile.alpha) * tintFactor(c)
-        t.tintView.alpha = a
-        if a > 0.001 {
-            t.tintView.backgroundColor = UIColor(red: CGFloat(tile.tint.x), green: CGFloat(tile.tint.y), blue: CGFloat(tile.tint.z), alpha: 1)
-        }
     }
 
     private func refreshHidden(_ old: Int?) {
@@ -393,14 +382,37 @@ final class GridView: UIScrollView {
         onTap(i < count() ? i : -1, screen)
     }
 
-    /// Hent billedet til felter med denne src igen (billedet med kortet er ændret)
-    func invalidate(src: Int32) {
-        for (_, l) in layers {
-            for (i, t) in l.tiles where t.src == src {
-                t.src = .min
-                configure(t, i, cols: l.cols)
-            }
-        }
+    /// Tegn enkelte felter igen (billedet med kortet har skiftet plads)
+    func redraw(_ list: [Int]) {
+        for (_, l) in layers { for i in list { if let t = l.tiles[i] { configure(t, i, cols: l.cols) } } }
+    }
+
+    // MARK: Hvor er vi på vej hen?
+
+    /// Felterne på skærmen ved en bestemt rulning (uden dem under titlen og fanebjælken)
+    private func onScreen(_ y: CGFloat, cols c: Int) -> Range<Int> {
+        let p = pitch(c), n = count()
+        let r0 = max(0, Int(((y + safe.top + 90) / p).rounded(.up))), r1 = max(r0, Int((y + bounds.height - bottomInset) / p))
+        let lo = min(n, r0 * c)
+        return lo..<max(lo, min(n, r1 * c))
+    }
+
+    /// Alle felter, der ses bare en smule af
+    private func anyOnScreen() -> Range<Int> { range(cols: cols, rect: bounds) }
+
+    func scrollViewWillEndDragging(_ sv: UIScrollView, withVelocity v: CGPoint, targetContentOffset t: UnsafeMutablePointer<CGPoint>) {
+        guard bounds.width > 0, !pinching, !animating else { return }
+        onHeading(anyOnScreen(), onScreen(t.pointee.y, cols: cols), cols, false)
+    }
+
+    /// Under et knib ind, mens felterne stadig er små: hvilke dage ender det på?
+    private var headed = false
+    private func pinchHeading(_ e: CGFloat) {
+        guard !headed, pinchStartCols > 5, e < CGFloat(pinchStartCols) * 0.8 else { return }
+        headed = true
+        let c = 5
+        let y = min(maxOffset(c), max(-topInset(c), anchorY(c) - (pinchP.y - contentOffset.y)))
+        onHeading(anyOnScreen(), onScreen(y, cols: c), c, true)
     }
 
     // MARK: Knib
@@ -430,6 +442,7 @@ final class GridView: UIScrollView {
             anchorFY = min(1, max(0, a.y / p - CGFloat(anchorIndex / cols)))
             anchorX = a.x
             pinchE = CGFloat(cols)
+            headed = false
             layoutPills()
         case .changed:
             guard pinching else { return }
@@ -440,6 +453,7 @@ final class GridView: UIScrollView {
             if e < lo { e = lo * pow(e / lo, 0.25) }
             if e > hi { e = hi * pow(e / hi, 0.25) }
             pinchE = e
+            pinchHeading(e)
             render(e: e, p: pinchP)
         case .ended, .cancelled, .failed:
             guard pinching else { return }
@@ -553,9 +567,10 @@ struct LibraryGrid: UIViewRepresentable {
         g.dateAt = { [unowned app] i in i < app.dates.count ? app.dates[i] : nil }
         app.visibleItems = { [weak g] in g?.visibleIndices() ?? [] }
         app.tileRect = { [weak g] i, reveal in g?.screenRect(i, reveal: reveal) }
+        g.onHeading = { [unowned app] v, t, c, z in app.heading(visible: v, target: t, cols: c, zoomIn: z) }
+        app.redrawTiles = { [weak g] l in g?.redraw(l) }
         g.setLevels(app.levels)
         g.rev = app.rev
-        g.trickRev = app.trick.rev
         return g
     }
 
@@ -566,10 +581,6 @@ struct LibraryGrid: UIViewRepresentable {
         if g.rev != app.rev {
             g.rev = app.rev
             g.reloadAll(keepPosition: true)
-        }
-        if g.trickRev != app.trick.rev {
-            g.trickRev = app.trick.rev
-            for src in app.trick.staleSrcs { g.invalidate(src: src) }
         }
     }
 }

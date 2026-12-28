@@ -1,6 +1,6 @@
 // Fremviseren (som Fotos i iOS 26): zoomer ud af feltet i gitteret og tilbage igen, bladr mellem billeder,
 // træk ned for at lukke, tryk for at skjule knapperne, knib/dobbelttryk for at zoome. Miniaturebånd nederst,
-// LIVE-mærke på Live Photos. Billedet med kortet opfører sig som alle andre billeder.
+// LIVE-mærke på Live Photos. Hold fingeren på et Live Photo, så bliver det levende (PhotoPager/ZoomPhoto).
 import SwiftUI
 
 struct ViewerView: View {
@@ -50,21 +50,14 @@ struct ViewerView: View {
                 }
             }
             .frame(width: size.width, height: size.height)
-            .onAppear { open(size); viewing(idx) }
-            .onDisappear { app.viewerZoomed = false; app.trick.setViewing(nil) }
+            .onAppear { open(size) }
+            .onDisappear { app.viewerZoomed = false }
             .onChange(of: current) { _, v in
                 if let v, hero == nil, !closing { app.heroHidden = v }
-                viewing(idx)
             }
-            .onChange(of: app.rev) { _, _ in viewing(idx) }
         }
         .ignoresSafeArea()
         .statusBarHidden(!chrome)
-    }
-
-    /// Siden der ses (billedet med kortet ændres ikke, mens det ses)
-    private func viewing(_ i: Int) {
-        app.trick.setViewing(app.tiles.indices.contains(i) ? app.tiles[i].src : nil)
     }
 
     private func tapped() {

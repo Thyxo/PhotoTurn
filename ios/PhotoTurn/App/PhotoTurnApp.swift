@@ -1,8 +1,9 @@
-// RePhoto – falsk Fotos-app. Kortet på det foto, I lige har taget, skifter til det kort, tilskueren nævner.
+// PhotoTurn: falsk Fotos-app. Tilskueren finder et billede på en hvilken som helst dato, holder fingeren på det,
+// og du vender deres kort.
 import SwiftUI
 
 @main
-struct RePhotoApp: App {
+struct PhotoTurnApp: App {
     @State private var app = AppState()
     @Environment(\.scenePhase) private var phase
 
@@ -49,12 +50,7 @@ struct RootView: View {
                     .allowsHitTesting(!home.launching)
                     .zIndex(20)
             }
-
-            if app.camera.open {
-                CameraView().zIndex(25)
-            }
         }
-        .sheet(isPresented: $app.secretOpen) { SecretPanel() }
-        .fullScreenCover(isPresented: $app.cardListOpen) { CardList() }
+        .fullScreenCover(isPresented: $app.chooserOpen) { Chooser() }
     }
 }
