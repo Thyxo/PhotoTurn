@@ -1,0 +1,27 @@
+# Prøver motoren på en rigtig Mac: klip → kortskift → Live Photo, godtaget af Apples PHLivePhoto. Kun når motoren ændres.
+name: Motor (macOS)
+
+on:
+  push:
+    paths: ["ios/PhotoTurn/Model/**", "ios/PhotoTurn/Clip/**", "ios/Tests/Pipeline/**", ".github/workflows/pipeline.yml"]
+  workflow_dispatch:
+
+jobs:
+  motor:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Vælg nyeste Xcode
+        run: |
+          X=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
+      - name: Byg
+        run: swiftc -O -swift-version 5 -o /tmp/pipeline ios/PhotoTurn/Model/*.swift ios/PhotoTurn/Clip/*.swift ios/Tests/Pipeline/main.swift
+      - name: Kør
+        run: /tmp/pipeline ios/Tests/Pipeline/klip.mp4 ios/PhotoTurn/Resources/Cards /tmp/ud
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: motor
+          path: /tmp/ud
