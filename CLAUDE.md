@@ -8,7 +8,7 @@ Basis og fælles regler: https://github.com/Thyxo/Thyxo (guides/magi.md og guide
 
 - iOS: `cd ios && xcodegen generate`. Test: `swiftc -O ios/PhotoTurn/Model/*.swift ios/Tests/main.swift -o /tmp/t && /tmp/t` (kører også på Linux).
 - `.github/workflows/ios.yml`: alle branches bygger og tester; **kun `main`** laver Release og opdaterer `sidestore/apps.json`. **Hent `main` før du pusher** (CI committer selv). Hæv `MARKETING_VERSION` i `ios/project.yml` ved større ændringer.
-- `.github/workflows/pipeline.yml`: hele motoren i iPhone-simulatoren (klip → sporing → kortskift → `PHLivePhoto` godtager parret). Resultatet ligger som artifact `motor`.
+- `.github/workflows/pipeline.yml`: hele motoren som Mac Catalyst (klip → sporing → kortskift → `PHLivePhoto` godtager parret). Resultatet ligger som artifact `motor`.
 - Motoren uden Mac: `scripts/synth-clip.py ud KORT seed` laver et klip med kendte hjørner; `scripts/flip-demo.py klip.mp4 KH ud.mp4` kører sporing og kortskift (byg først `ios/Tests/Flip`, se filen).
 
 ## Arkitektur

@@ -31,5 +31,5 @@ SideStore-source: `https://raw.githubusercontent.com/Thyxo/PhotoTurn/main/sidest
 
 ## Kendte grænser
 
-- Motoren er prøvet på lavede klip og i en iPhone-simulator, endnu ikke på rigtige optagelser.
+- Motoren er prøvet på lavede klip og på en Mac, endnu ikke på rigtige optagelser.
 - Dækker en finger det meste af forsiden, eller er kortet meget sløret, kan hjørnerne sættes i hånden (Indstillinger).

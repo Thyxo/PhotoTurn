@@ -16,17 +16,16 @@ jobs:
         run: |
           X=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -1)
           if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
-      # iPhone-simulatoren: PHLivePhoto.request findes kun på iOS
-      - name: Byg og start en simulator
+      # Mac Catalyst: iOS' egen Photos (PHLivePhoto) uden at vente på en simulator
+      - name: Byg
         run: |
-          U=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print([x["udid"] for k in sorted(d) if "iOS" in k for x in d[k] if "iPhone" in x["name"]][-1])')
-          echo "U=$U" >> "$GITHUB_ENV"
-          xcrun simctl boot "$U"
-          swiftc -O -swift-version 5 -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" -target arm64-apple-ios18.0-simulator \
+          SDK=$(xcrun --sdk macosx --show-sdk-path)
+          swiftc -O -swift-version 5 -sdk "$SDK" -target arm64-apple-ios18.0-macabi \
+            -Fsystem "$SDK/System/iOSSupport/System/Library/Frameworks" -I "$SDK/System/iOSSupport/usr/lib/swift" \
+            -L "$SDK/System/iOSSupport/usr/lib/swift" -Xlinker -F"$SDK/System/iOSSupport/System/Library/Frameworks" \
             -o /tmp/pipeline ios/PhotoTurn/Model/*.swift ios/PhotoTurn/Clip/*.swift ios/Tests/Pipeline/main.swift
-          xcrun simctl bootstatus "$U"
       - name: Kør
-        run: xcrun simctl spawn "$U" /tmp/pipeline "$PWD/ios/Tests/Pipeline/klip.mp4" "$PWD/ios/PhotoTurn/Resources/Cards" /tmp/ud
+        run: /tmp/pipeline ios/Tests/Pipeline/klip.mp4 ios/PhotoTurn/Resources/Cards /tmp/ud
       - uses: actions/upload-artifact@v4
         if: always()
         with:
