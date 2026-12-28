@@ -21,7 +21,21 @@
           "NSPhotoLibraryAddUsageDescription": "Fotos gemmer billeder i dit bibliotek."
         }
       },
-      "versions": []
+      "versions": [
+        {
+          "version": "1.0.0",
+          "buildVersion": "7",
+          "date": "2026-12-28T18:28:35Z",
+          "localizedDescription": "Build 7",
+          "downloadURL": "https://github.com/Thyxo/PhotoTurn/releases/download/v1.0.0-7/PhotoTurn.ipa",
+          "size": 20635904,
+          "minOSVersion": "18.0"
+        }
+      ],
+      "version": "1.0.0",
+      "versionDate": "2026-12-28T18:28:35Z",
+      "downloadURL": "https://github.com/Thyxo/PhotoTurn/releases/download/v1.0.0-7/PhotoTurn.ipa",
+      "size": 20635904
     }
   ],
   "news": []
