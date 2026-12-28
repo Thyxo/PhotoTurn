@@ -8,7 +8,7 @@ on:
 
 jobs:
   motor:
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -20,7 +20,7 @@ jobs:
       - name: Byg
         run: |
           SDK=$(xcrun --sdk macosx --show-sdk-path)
-          swiftc -O -swift-version 5 -sdk "$SDK" -target arm64-apple-ios18.0-macabi \
+          swiftc -O -swift-version 5 -sdk "$SDK" -target x86_64-apple-ios18.0-macabi \
             -Fsystem "$SDK/System/iOSSupport/System/Library/Frameworks" -I "$SDK/System/iOSSupport/usr/lib/swift" \
             -L "$SDK/System/iOSSupport/usr/lib/swift" -Xlinker -F"$SDK/System/iOSSupport/System/Library/Frameworks" \
             -o /tmp/pipeline ios/PhotoTurn/Model/*.swift ios/PhotoTurn/Clip/*.swift ios/Tests/Pipeline/main.swift
