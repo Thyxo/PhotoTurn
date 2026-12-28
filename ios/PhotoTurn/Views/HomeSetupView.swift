@@ -21,7 +21,7 @@ struct HomeDraft {
         var d = HomeDraft(geo: g, full: full)
         if d.geo.occupied.count != 3 || d.geo.occupied.contains(where: { $0.count != g.rows.count }) {
             d.geo.occupied = full.map { img in
-                img.cgImage.flatMap { Compositor.pixels($0, w: $0.width, h: $0.height, background: .black) }.map { g.occupancy($0) }
+                img.cgImage.flatMap { Pixels.from($0, paper: 0) }.map { g.occupancy($0) }
                     ?? Array(repeating: "1111", count: g.rows.count)
             }
         }
@@ -122,7 +122,7 @@ struct HomeSetupView: View {
                 let flat = imgs.map { FakeHome.normalized($0) }
                 let px = flat.compactMap { img -> RGBA8? in
                     guard let cg = img.cgImage else { return nil }
-                    return Compositor.pixels(cg, w: cg.width, h: cg.height, background: .black)
+                    return Pixels.from(cg, paper: 0)
                 }
                 guard px.count == 3 else { throw HomeAnalyzer.Failure(description: "Billederne kunne ikke læses.") }
                 var (geo, warnings) = try HomeAnalyzer.analyze(px)
@@ -291,7 +291,7 @@ struct HomeEditor: View {
             return
         }
         let geo = draft.geo
-        let occ = await Task.detached { Compositor.pixels(cg, w: cg.width, h: cg.height, background: .black).map { geo.occupancy($0) } }.value
+        let occ = await Task.detached { geo.occupancy(Pixels.from(cg, paper: 0)) }.value
         draft.full[i] = img
         if let occ, i < draft.geo.occupied.count { draft.geo.occupied[i] = occ }
         if let n = draft.geo.notes, n.page == i, !draft.geo.hasIcon(page: i, HomeGeo.Cell(row: n.row, col: n.col)) { draft.geo.notes = nil }

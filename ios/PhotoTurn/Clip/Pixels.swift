@@ -7,13 +7,13 @@ import ImageIO
 enum Pixels {
     static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
 
-    /// Tegn i en w × h stor sRGB-flade (række 0 = øverst), på hvidt
-    static func draw(w: Int, h: Int, _ f: (CGContext) -> Void) -> RGBA8 {
+    /// Tegn i en w × h stor sRGB-flade (række 0 = øverst), på hvidt (eller sort)
+    static func draw(w: Int, h: Int, paper: CGFloat = 1, _ f: (CGContext) -> Void) -> RGBA8 {
         var o = RGBA8(w: w, h: h)
         o.px.withUnsafeMutableBytes { b in
             guard let c = CGContext(data: b.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
                                     space: sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
-            c.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+            c.setFillColor(CGColor(srgbRed: paper, green: paper, blue: paper, alpha: 1))
             c.fill(CGRect(x: 0, y: 0, width: w, height: h))
             c.interpolationQuality = .high
             f(c)
@@ -21,9 +21,9 @@ enum Pixels {
         return o
     }
 
-    static func from(_ i: CGImage, w: Int? = nil, h: Int? = nil) -> RGBA8 {
+    static func from(_ i: CGImage, w: Int? = nil, h: Int? = nil, paper: CGFloat = 1) -> RGBA8 {
         let ww = w ?? i.width, hh = h ?? i.height
-        return draw(w: ww, h: hh) { $0.draw(i, in: CGRect(x: 0, y: 0, width: ww, height: hh)) }
+        return draw(w: ww, h: hh, paper: paper) { $0.draw(i, in: CGRect(x: 0, y: 0, width: ww, height: hh)) }
     }
 
     static func image(_ b: RGBA8) -> CGImage? {

@@ -3,6 +3,7 @@
 import AVFoundation
 import Foundation
 import Photos
+import UIKit
 
 setvbuf(stdout, nil, _IONBF, 0)
 let a = CommandLine.arguments
