@@ -43,7 +43,7 @@ struct PhotoPager: UIViewRepresentable {
         let c = context.coordinator
         c.parent = self
         // læses her, så SwiftUI opdaterer siderne, når filmen med kortet er klar
-        _ = (app.trick.movie, app.rev)
+        _ = (app.trick.movie, app.trick.live, app.rev)
         if c.count != app.tiles.count {
             c.count = app.tiles.count
             cv.reloadData()

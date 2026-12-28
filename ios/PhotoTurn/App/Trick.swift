@@ -10,7 +10,7 @@ final class Trick {
     /// Filmen er klar
     private(set) var movie: URL?
     /// Samme som et Live Photo (når appen skal opføre sig præcis som iPhonen)
-    @ObservationIgnored private(set) var live: PHLivePhoto?
+    private(set) var live: PHLivePhoto?
 
     private static let key = "phototurn.face"
 
