@@ -275,5 +275,39 @@ let mix = Shuffle.pool(count: 100, length: 250, seed: 7)
 check(mix.count == 250 && Set(mix).count == 100, "blanding bruger hele puljen")
 check(Shuffle.pool(count: 100, length: 250, seed: 7) == mix, "samme frø = samme bibliotek")
 
+// 5. Filmen lagt på fotoet: filmen er et beskåret, lidt lysere udsnit
+do {
+    func scene(_ u: Double, _ v: Double) -> Double {
+        var s = 120 + 50 * v
+        for (x, y, r, d) in [(0.2, 0.3, 0.09, 70.0), (0.7, 0.25, 0.12, -80), (0.45, 0.6, 0.2, 60), (0.8, 0.8, 0.07, -60), (0.15, 0.85, 0.1, 50), (0.55, 0.42, 0.05, -90)] {
+            let q = ((u - x) * (u - x) + (v - y) * (v - y) * 1.7).squareRoot()
+            s += d * max(0, min(1, (r - q) * 60))
+        }
+        return s
+    }
+    func draw(_ w: Int, _ h: Int, _ b: StillFit.Box, gain: Double) -> RGBA8 {
+        var o = RGBA8(w: w, h: h)
+        for y in 0..<h { for x in 0..<w {
+            let s = scene(b.x + (Double(x) + 0.5) / Double(w) * b.w, b.y + (Double(y) + 0.5) / Double(h) * b.h) * gain
+            let i = (y * w + x) * 4
+            for c in 0..<3 { o.px[i + c] = UInt8(max(0, min(255, s))) }
+            o.px[i + 3] = 255
+        } }
+        return o
+    }
+    let photo = draw(600, 800, .init(x: 0, y: 0, w: 1, h: 1), gain: 1)
+    for want in [StillFit.Box(x: 0.09, y: 0.05, w: 0.86, h: 0.86), .init(x: 0, y: 0, w: 1, h: 1), .init(x: -0.06, y: -0.02, w: 1.1, h: 1.1)] {
+        let f = StillFit.find(still: photo, film: draw(540, 720, want, gain: 1.15)), p = f.place
+        let off = max(abs(p.x - want.x), abs(p.y - want.y), abs(p.w - want.w), abs(p.h - want.h))
+        check(off < 0.004, "filmens plads i fotoet (\(want.w)): \(off)")
+        check(f.fill.x <= 1e-9 && f.fill.y <= 1e-9 && f.fill.x + f.fill.w >= 1 - 1e-9 && f.fill.y + f.fill.h >= 1 - 1e-9, "ingen kant uden film")
+        if want.w >= 1 { check(abs(f.fill.w - p.w) < 0.004, "dækker den allerede, bliver den liggende") }
+    }
+    let wide = StillFit.centered(still: (300, 400), film: (720, 1280))
+    check(abs(wide.place.w - 1) < 1e-9 && wide.place.h > 1, "filmen dækker fotoet")
+    var flat = RGBA8(w: 300, h: 400); for i in flat.px.indices { flat.px[i] = 128 }
+    check(StillFit.find(still: flat, film: flat).score == 0, "uden noget at gå efter: midten")
+}
+
 print(failures == 0 ? "ALLE TESTS OK" : "\(failures) FEJL")
 exit(failures == 0 ? 0 : 1)

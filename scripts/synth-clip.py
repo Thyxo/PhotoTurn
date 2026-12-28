@@ -1,3 +1,4 @@
+# NEGLE=1: to fingre med mørk, blank og slidt neglelak ind over kortets underkant i stedet for en tommel i siden
 # syntetisk klip: hånd vender et kort (bagside -> forside), med sløring, støj, lys. synth.py ud kort seed [vend_sek] [tommel]
 import cv2,numpy as np,sys,json,glob,os,subprocess
 out,card,seed=sys.argv[1],sys.argv[2],int(sys.argv[3]); dur=float(sys.argv[4]) if len(sys.argv)>4 else .55
@@ -35,6 +36,28 @@ def quad(t):
     return np.stack([cx+f*P[:,0]/z,cy+f*P[:,1]/z],1),np.cos(th),np.sin(th)
 src=np.array([[0,0],[ww,0],[ww,hh],[0,hh]],np.float32)
 yy,xx=np.mgrid[0:hh,0:ww].astype(np.float32)
+NR=np.random.default_rng(5); WEAR=cv2.GaussianBlur(NR.normal(0,1,(80,60)).astype(np.float32),(0,0),5); WEAR/=WEAR.std()
+def nails(o,q,face):
+    # fingrene ligger foran kortet; pladsen følger kortet (u hen ad kortet, v ned)
+    a,b,c,d=q if face else q[[1,0,3,2]]
+    at=lambda u,v:(a*(1-u)+b*u)*(1-v)+(d*(1-u)+c*u)*v
+    wd=size*.716*.2; base=at(.45,1)+np.array([0,230.])
+    for u,v,sh in((.62,.86,.93),(.40,.80,1.)):
+        tip=at(u,v); dr=base+np.array([(u-.5)*90,0])-tip; dr/=np.linalg.norm(dr); nx=np.array([-dr[1],dr[0]])
+        X,Y=np.meshgrid(np.arange(W,dtype=np.float32),np.arange(H,dtype=np.float32)); X-=tip[0];Y-=tip[1]
+        l=(X*dr[0]+Y*dr[1])/wd; k=(X*nx[0]+Y*nx[1])/wd   # langs og på tværs, i fingerbredder
+        e=np.where(l<.5,np.hypot(k,np.minimum(l-.5,0)),np.abs(k))
+        f=np.clip((.5-e)*wd/1.5+.5,0,1)*(l<6)
+        ne=np.hypot(k/.36,(l-.52)/.46); nl=np.clip((1-ne)*wd*.36/1.5+.5,0,1)
+        shade=(1-.35*(k*2)**2)*sh*.8
+        sk=np.array([.40,.52,.80],np.float32)*shade[...,None]
+        wx=cv2.remap(WEAR,((k+.5)*60).astype(np.float32),((l)*80).astype(np.float32),cv2.INTER_LINEAR,borderMode=cv2.BORDER_REPLICATE)
+        lac=np.where((wx>.35)[...,None],np.array([.62,.60,.86],np.float32),np.array([.22,.10,.36],np.float32))*shade[...,None]
+        gl=np.exp(-((k+.08)/.07)**2-((l-.5)/.22)**2)[...,None]
+        lac=lac*(1-gl*.9)+np.array([.80,.90,.96],np.float32)*gl*.9
+        sk=sk*(1-nl[...,None])+lac*nl[...,None]
+        o=o*(1-f[...,None])+sk*f[...,None]
+    return o
 def draw(t):
     q,c,s=quad(t); face=c>0
     I=(F if face else B)
@@ -46,6 +69,7 @@ def draw(t):
     # hånd: fingre bag kortet + tommel over nederste venstre langside
     base=(q[2]+q[3])/2; hand=np.zeros((H,W),np.float32)
     cv2.ellipse(hand,(int(base[0]),int(base[1]+170)),(120,170),0,0,360,1,-1); hand=hand*(1-a)
+    if os.environ.get('NEGLE'): return nails(o,q,face)
     if face or True:
         e0=q[3]*.72+q[0]*.28 if face else q[2]*.72+q[1]*.28; inn=(q[2]-q[3]) if face else (q[3]-q[2]); n=np.linalg.norm(inn)+1e-6
         tip=e0+inn*.16; p0=base+np.array([0,150]); thumb=np.zeros((H,W),np.float32)

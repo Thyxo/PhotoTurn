@@ -10,6 +10,7 @@ struct ClipTrack: Codable {
     var anchor: Int              // billedet med forsiden tydeligst
     var anchorQuad: [P2]
     var faces: [Face]
+    var fit: StillFit?           // filmens plads i fotoet
     struct Face: Codable { var frame: Int; var quad: [P2]; var score: Double }
 
     var firstFace: Double { faces.first.map { Double($0.frame) / Double(max(1, info.count)) * info.duration } ?? 0 }
@@ -169,5 +170,22 @@ final class ClipMaker: @unchecked Sendable {
             return false
         }
         return o
+    }
+
+    /// Billedet, der ses til tiden `t`
+    static func frame(_ clip: URL, at t: Double) async -> RGBA8? {
+        var o: RGBA8?
+        try? await ClipVideo.frames(clip) { _, at, pb in
+            if o != nil, at.seconds > t + 0.001 { return false }
+            o = ClipVideo.pixels(pb)
+            return true
+        }
+        return o
+    }
+
+    /// Læg filmen på fotoet (samme udsnit)
+    static func fit(_ clip: URL, info: ClipInfo, still: CGImage) async -> StillFit? {
+        guard let f = await frame(clip, at: info.still) else { return nil }
+        return StillFit.find(still: Pixels.from(still), film: f)
     }
 }

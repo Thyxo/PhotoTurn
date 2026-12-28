@@ -15,11 +15,17 @@ final class ZoomPhotoUIView: UIScrollView, UIScrollViewDelegate, UIGestureRecogn
         var movie: URL?
         var live: PHLivePhoto?
         var freeze: Bool
+        /// Filmen begynder i det øjeblik, fotoet er taget (sekunder)
+        var start: Double = 0
+        /// Filmens plads i fotoet (nil = den fylder det)
+        var fit: StillFit?
     }
 
     let content = UIView()
     let baseView = UIImageView()
     private let filmView = PlayerView()
+    /// Holder filmen inden for fotoets kant
+    private let filmBox = UIView()
     private let liveView = PHLivePhotoView()
 
     var onTap: () -> Void = {}
@@ -53,10 +59,11 @@ final class ZoomPhotoUIView: UIScrollView, UIScrollViewDelegate, UIGestureRecogn
         baseView.clipsToBounds = true
         content.addSubview(baseView)
         filmView.playerLayer.videoGravity = .resizeAspectFill
-        filmView.clipsToBounds = true
-        filmView.alpha = 0
-        filmView.isUserInteractionEnabled = false
-        content.addSubview(filmView)
+        filmBox.clipsToBounds = true
+        filmBox.alpha = 0
+        filmBox.isUserInteractionEnabled = false
+        filmBox.addSubview(filmView)
+        content.addSubview(filmBox)
         liveView.contentMode = .scaleAspectFill
         liveView.clipsToBounds = true
         liveView.isHidden = true
@@ -102,7 +109,8 @@ final class ZoomPhotoUIView: UIScrollView, UIScrollViewDelegate, UIGestureRecogn
             let w = min(bounds.width, bounds.height * a), h = w / a
             content.transform = .identity
             content.frame = CGRect(x: 0, y: 0, width: w, height: h)
-            for v in [baseView, filmView, liveView] { v.frame = content.bounds }
+            for v in [baseView, filmBox, liveView] { v.frame = content.bounds }
+            layFilm(clip?.fit?.fill)
             contentSize = content.frame.size
             centerContent()
             contentOffset = CGPoint(x: -contentInset.left, y: -contentInset.top)
@@ -151,6 +159,21 @@ final class ZoomPhotoUIView: UIScrollView, UIScrollViewDelegate, UIGestureRecogn
 
     // MARK: Hold fingeren på billedet
 
+    private func layFilm(_ b: StillFit.Box?) {
+        let s = content.bounds.size
+        guard let b else { filmView.transform = .identity; filmView.frame = content.bounds; return }
+        // flyttes med en transform: så følger billedet med i overgangen
+        let full = clip?.fit?.fill ?? b
+        filmView.transform = .identity
+        filmView.frame = CGRect(x: full.x * s.width, y: full.y * s.height, width: full.w * s.width, height: full.h * s.height)
+        filmView.transform = CGAffineTransform(a: b.w / full.w, b: 0, c: 0, d: b.h / full.h,
+                                               tx: (b.x + b.w / 2 - full.x - full.w / 2) * s.width, ty: (b.y + b.h / 2 - full.y - full.h / 2) * s.height)
+    }
+
+    private func rewind(_ p: AVPlayer, then: @escaping @Sendable (Bool) -> Void = { _ in }) {
+        p.seek(to: CMTime(seconds: clip?.start ?? 0, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: then)
+    }
+
     /// Gør filmen klar på forhånd, så den starter med det samme
     private func prepare() {
         if liveView.livePhoto !== clip?.live { liveView.livePhoto = clip?.live }
@@ -162,8 +185,8 @@ final class ZoomPhotoUIView: UIScrollView, UIScrollViewDelegate, UIGestureRecogn
         p.automaticallyWaitsToMinimizeStalling = false
         player = p
         filmView.playerLayer.player = p
-        filmView.alpha = 0
-        p.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
+        filmBox.alpha = 0
+        rewind(p)
     }
 
     @objc private func pressed(_ g: UILongPressGestureRecognizer) {
@@ -182,11 +205,17 @@ final class ZoomPhotoUIView: UIScrollView, UIScrollViewDelegate, UIGestureRecogn
         if let p = player {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             p.isMuted = silent
-            p.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            rewind(p) { [weak self] _ in
                 Task { @MainActor in
                     guard let self, self.playing, self.player === p else { return }
+                    // filmen lægges præcist oven på fotoet og glider derfra ud, til den fylder det hele
+                    let fit = self.clip?.fit
+                    self.layFilm(fit?.place)
                     p.play()
-                    UIView.animate(withDuration: 0.18, delay: 0, options: .beginFromCurrentState) { self.filmView.alpha = 1 }
+                    UIView.animate(withDuration: 0.12, delay: 0, options: .beginFromCurrentState) { self.filmBox.alpha = 1 }
+                    if let fit, fit.fill != fit.place {
+                        UIView.animate(withDuration: 0.45, delay: 0.08, options: [.curveEaseInOut, .beginFromCurrentState]) { self.layFilm(fit.fill) }
+                    }
                 }
             }
         } else if clip.live != nil {
@@ -201,7 +230,7 @@ final class ZoomPhotoUIView: UIScrollView, UIScrollViewDelegate, UIGestureRecogn
         guard playing else { return }
         playing = false
         if let p = player {
-            UIView.animate(withDuration: animated ? 0.3 : 0, delay: 0, options: .beginFromCurrentState) { self.filmView.alpha = 0 } completion: { _ in
+            UIView.animate(withDuration: animated ? 0.2 : 0, delay: 0, options: .beginFromCurrentState) { self.filmBox.alpha = 0 } completion: { _ in
                 if !self.playing { p.pause() }
             }
         }

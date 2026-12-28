@@ -2,6 +2,7 @@
 // `normalize`: optagelsen bliver til en opretstående H.264-video i almindelige farver (SDR), højst 1440 px på den lange led.
 // `frames`: billederne ét for ét som pixels. `write`: et færdigt klip med mærkerne, der gør det til en Live Photo-video.
 import AVFoundation
+import CoreImage
 import CoreVideo
 
 enum ClipError: LocalizedError {
@@ -46,46 +47,91 @@ enum ClipVideo {
 
     // MARK: Ind
 
+    /// Billederne læses, som kameraet har gemt dem, og rettes op her: kun den del, der skal ses (videoen har en kant udenom
+    /// til at rette rystelser), drejet, i almindelige farver.
     static func normalize(_ src: URL, to dst: URL) async throws -> ClipInfo {
         let asset = AVURLAsset(url: src)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw ClipError.noVideo }
         // højst 6 sekunder (et Live Photo er 3)
         let dur = min(6, try await asset.load(.duration).seconds)
-        let comp = try await AVMutableVideoComposition.videoComposition(withPropertiesOf: asset)
-        comp.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
-        comp.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
-        comp.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
-        let size = comp.renderSize
-        let k = min(1, 1440 / max(size.width, size.height))
-        let w = Int((size.width * k / 2).rounded()) * 2, h = Int((size.height * k / 2).rounded()) * 2
+        let turn = try await track.load(.preferredTransform)
+        let hdr = try await track.load(.mediaCharacteristics).contains(.containsHDRVideo)
 
         let reader = try AVAssetReader(asset: asset)
         reader.timeRange = CMTimeRange(start: .zero, duration: CMTime(seconds: dur, preferredTimescale: 600))
-        let out = AVAssetReaderVideoCompositionOutput(videoTracks: [track], videoSettings: bgra)
-        out.videoComposition = comp
+        let out = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            kCVPixelBufferPixelFormatTypeKey as String: hdr ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+            kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](),
+        ])
         out.alwaysCopiesSampleData = false
         reader.add(out)
+        guard reader.startReading() else { throw ClipError.read(reader.error?.localizedDescription ?? "start") }
+
+        let tags: [CFString: CFString] = [
+            kCVImageBufferColorPrimariesKey: kCVImageBufferColorPrimaries_ITU_R_709_2,
+            kCVImageBufferTransferFunctionKey: kCVImageBufferTransferFunction_ITU_R_709_2,
+            kCVImageBufferYCbCrMatrixKey: kCVImageBufferYCbCrMatrix_ITU_R_709_2,
+        ]
+        let space = CVImageBufferCreateColorSpaceFromAttachments(tags as CFDictionary)?.takeRetainedValue() ?? CGColorSpace(name: CGColorSpace.itur_709)!
+        let ci = CIContext(options: [.cacheIntermediates: false])
         try? FileManager.default.removeItem(at: dst)
         let writer = try AVAssetWriter(outputURL: dst, fileType: .mov)
-        let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings(w: w, h: h, mbit: 24))
-        input.expectsMediaDataInRealTime = false
-        writer.add(input)
-        guard reader.startReading() else { throw ClipError.read(reader.error?.localizedDescription ?? "start") }
-        guard writer.startWriting() else { throw ClipError.write(writer.error?.localizedDescription ?? "start") }
-        writer.startSession(atSourceTime: .zero)
+        var input: AVAssetWriterInput?, adaptor: AVAssetWriterInputPixelBufferAdaptor?
+        var size = (w: 0, h: 0), place = CGAffineTransform.identity, seen = CGRect.zero
         var n = 0
         while let s = out.copyNextSampleBuffer() {
-            guard CMSampleBufferGetImageBuffer(s) != nil else { continue }
+            guard let pb = CMSampleBufferGetImageBuffer(s) else { continue }
+            let t = CMSampleBufferGetPresentationTimeStamp(s)
+            if t.seconds < 0 { continue }
+            if input == nil {
+                // Core Image regner fra nederste venstre hjørne, videoens drejning fra øverste
+                seen = CGRect(x: 0, y: 0, width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb))
+                if let f = CMSampleBufferGetFormatDescription(s) {
+                    let c = CMVideoFormatDescriptionGetCleanAperture(f, originIsAtTopLeft: false).intersection(seen)
+                    if c.width > seen.width / 2, c.height > seen.height / 2 { seen = c }
+                }
+                let flip = CGAffineTransform(scaleX: 1, y: -1)
+                var m = flip.concatenating(turn).concatenating(flip)
+                let r = seen.applying(m)
+                let k = min(1, 1440 / max(r.width, r.height))
+                size = (Int((r.width * k / 2).rounded()) * 2, Int((r.height * k / 2).rounded()) * 2)
+                m = m.concatenating(CGAffineTransform(translationX: -r.minX, y: -r.minY))
+                place = m.concatenating(CGAffineTransform(scaleX: CGFloat(size.w) / r.width, y: CGFloat(size.h) / r.height))
+                let i = AVAssetWriterInput(mediaType: .video, outputSettings: settings(w: size.w, h: size.h, mbit: 24))
+                i.expectsMediaDataInRealTime = false
+                var a = bgra
+                a[kCVPixelBufferWidthKey as String] = size.w
+                a[kCVPixelBufferHeightKey as String] = size.h
+                adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: i, sourcePixelBufferAttributes: a)
+                writer.add(i)
+                input = i
+                guard writer.startWriting() else { throw ClipError.write(writer.error?.localizedDescription ?? "start") }
+                writer.startSession(atSourceTime: .zero)
+            }
+            guard let input, let adaptor else { continue }
             try await ready(input, writer)
-            guard input.append(s) else { throw ClipError.write(writer.error?.localizedDescription ?? "billede \(n)") }
+            let made: CVPixelBuffer? = autoreleasepool {
+                var o: CVPixelBuffer?
+                guard let pool = adaptor.pixelBufferPool else { return nil }
+                CVPixelBufferPoolCreatePixelBuffer(nil, pool, &o)
+                guard let o else { return nil }
+                let box = CGRect(x: 0, y: 0, width: size.w, height: size.h)
+                let img = CIImage(cvPixelBuffer: pb, options: hdr ? [.toneMapHDRtoSDR: true] : [:])
+                    .cropped(to: seen).clampedToExtent().transformed(by: place, highQualityDownsample: true).cropped(to: box)
+                ci.render(img, to: o, bounds: box, colorSpace: space)
+                CVBufferSetAttachments(o, tags as CFDictionary, .shouldPropagate)
+                return o
+            }
+            guard let made, adaptor.append(made, withPresentationTime: t) else { throw ClipError.write(writer.error?.localizedDescription ?? "billede \(n)") }
             n += 1
         }
         if reader.status == .failed { throw ClipError.read(reader.error?.localizedDescription ?? "?") }
+        guard let input, n > 0 else { throw ClipError.noVideo }
         input.markAsFinished()
         await writer.finishWriting()
-        guard writer.status == .completed, n > 0 else { throw ClipError.write(writer.error?.localizedDescription ?? "slut") }
+        guard writer.status == .completed else { throw ClipError.write(writer.error?.localizedDescription ?? "slut") }
         let still = await stillTime(asset) ?? 0
-        return ClipInfo(w: w, h: h, count: n, duration: dur, still: min(still, dur))
+        return ClipInfo(w: size.w, h: size.h, count: n, duration: dur, still: max(0, min(still, dur)))
     }
 
     private static func ready(_ i: AVAssetWriterInput, _ w: AVAssetWriter) async throws {

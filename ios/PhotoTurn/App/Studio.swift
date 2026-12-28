@@ -43,7 +43,11 @@ final class Studio {
         var asset: String?               // optagelsen i Fotos (skjules i appens bibliotek)
         var date: Date?
         var ownStill = true              // false = stillbilledet er taget fra videoen
+        var version: Int? = Studio.version
     }
+
+    /// Hæves, når ældre optagelser skal gøres klar forfra (2: hele udsnittet, og filmen passer med fotoet)
+    nonisolated static let version = 2
 
     private(set) var state: State = .empty
     private(set) var track: ClipTrack?
@@ -90,6 +94,45 @@ final class Studio {
             .filter { $0.hasSuffix(".mov") && !$0.hasPrefix(".") }.map { String($0.dropLast(4)) })
         TrickStill.shared.set(LiveStill.load(Self.still, px: 2400))
         state = .ready
+    }
+
+    /// Optagelsen er gjort klar af en ældre udgave af appen
+    var outdated: Bool { hasClip && state == .ready && (meta?.version ?? 1) < Self.version }
+
+    /// Gør optagelsen klar igen, så den ikke skal optages på ny. Går det galt, bruges den gamle.
+    func upgrade() async {
+        guard outdated, let oldMeta = meta, let oldTrack = track else { return }
+        stop()
+        clearCards()
+        let fm = FileManager.default
+        let new = Self.dir.appendingPathComponent("ny.mov"), old = Self.dir.appendingPathComponent("gammel.mov")
+        let photo = Self.dir.appendingPathComponent("original-gammel")
+        for (a, b) in [(Self.clip, old), (Self.original, photo)] { try? fm.removeItem(at: b); try? fm.copyItem(at: a, to: b) }
+        UIApplication.shared.isIdleTimerDisabled = true
+        defer {
+            UIApplication.shared.isIdleTimerDisabled = false
+            for u in [new, old, photo] { try? fm.removeItem(at: u) }
+        }
+        do {
+            state = .working("Forbedrer din optagelse", 0.05)
+            let info = try await ClipVideo.normalize(Self.source, to: new)
+            _ = try fm.replaceItemAt(Self.clip, withItemAt: new)
+            meta?.version = Self.version
+            try await follow(info, manual: nil)
+        } catch {
+            for (a, b) in [(old, Self.clip), (photo, Self.original)] where fm.fileExists(atPath: a.path) { _ = try? fm.replaceItemAt(b, withItemAt: a) }
+            var m = oldMeta
+            m.version = Self.version
+            meta = m
+            track = oldTrack
+            loose = nil
+            if (try? LiveStill.write(Self.original, id: m.id, date: nil, to: Self.still)) != nil {
+                TrickStill.shared.set(LiveStill.load(Self.still, px: 2400))
+            }
+            try? save()
+            note = "Din optagelse kunne ikke forbedres. Optag igen for at få det bedste resultat."
+            state = .ready
+        }
     }
 
     private func save() throws {
@@ -162,10 +205,12 @@ final class Studio {
             m.ownStill = false
         }
         if t.firstFace < 0.15 { note = "Kortets forside ses helt fra starten. Optag igen, og begynd med bagsiden." }
+        try LiveStill.write(Self.original, id: m.id, date: nil, to: Self.still)
+        let photo = LiveStill.load(Self.still, px: 2400)
+        if m.ownStill, let photo { t.fit = await ClipMaker.fit(Self.clip, info: t.info, still: photo) }
         meta = m
         track = t
-        try LiveStill.write(Self.original, id: m.id, date: nil, to: Self.still)
-        TrickStill.shared.set(LiveStill.load(Self.still, px: 2400))
+        TrickStill.shared.set(photo)
         try save()
         state = .ready
     }

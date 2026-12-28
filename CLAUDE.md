@@ -34,4 +34,8 @@ Basis og fælles regler: https://github.com/Thyxo/Thyxo (guides/magi.md og guide
 - `FlipTrack`: mindst 60 % af kortet skal kunne ses, ellers løber sporingen ind på bagsiden. `covered()` skelner finger fra skævt tryk; almindelige robuste vægte smider det skæve tryk væk, og hjørnerne bliver 5-8 px forkerte.
 - `CardSwap(motion:)`: nyt tryk sløres som bevægelsen, og masken om det gamle tryk udvides tilsvarende.
 - Videokodning stopper, når appen er i baggrunden; `Studio.run` venter og prøver igen.
+- `ClipVideo.normalize` læser billederne råt og klipper selv til det synlige udsnit (clean aperture). `AVMutableVideoComposition` gav en sort stribe og en forskudt film på en ægte iPhone-optagelse.
+- Fotoet og filmen har ikke samme udsnit: `StillFit` finder filmens plads i fotoet; `ZoomPhoto` starter filmen dér og ved `info.still` (ikke fra 0), ellers ses to kort oven på hinanden.
+- `CardSwap.wholeFinger`: når det gamle kort er kendt, er alt ved fingeren, der ikke passer med dets tryk, også finger (mørk eller blank neglelak). Prøves med `NEGLE=1 scripts/synth-clip.py`.
+- Ændres klargøringen, så hæv `Studio.version`: så gøres optagelsen klar igen uden at skulle tages om.
 - Skrifter og ikoner: commit aldrig fonte. Ikonet er Mosaiks/RePhotos; generér det aldrig på ny.

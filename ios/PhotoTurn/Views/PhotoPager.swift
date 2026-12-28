@@ -90,7 +90,8 @@ struct PhotoPager: UIViewRepresentable {
             z.silent = !app.s.sound
             if src == trickSrc {
                 // stillbilledet er altid det samme; kun filmen skifter
-                z.clip = app.trick.movie.map { ZoomPhotoUIView.Clip(movie: $0, live: app.trick.live, freeze: app.s.hold) }
+                z.clip = app.trick.movie.map { ZoomPhotoUIView.Clip(movie: $0, live: app.trick.live, freeze: app.s.hold,
+                                                                           start: app.studio.track?.info.still ?? 0, fit: app.studio.track?.fit) }
             }
             cell.show(src: src)
         }

@@ -71,6 +71,11 @@ final class AppState {
         if RealPhotos.shared.undetermined { _ = await RealPhotos.shared.requestAccess() }
         await reloadLibrary(force: true)
         connectRelay()
+        if studio.outdated {
+            trick.forget()
+            await studio.upgrade()
+            afterClip()
+        }
         studio.bake(first: trick.face)
     }
 

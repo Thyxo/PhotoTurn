@@ -14,11 +14,75 @@ var t = Date()
 func lap(_ s: String) { print(s, String(format: "(%.1f s)", Date().timeIntervalSince(t))); t = Date() }
 func need(_ ok: Bool, _ s: String) { print(ok ? "ok:" : "FEJL:", s); if !ok { exit(1) } }
 
+/// Som iPhonens egne: liggende billeder med en drejning, og en kant udenom, der ikke skal ses (gjort sort her)
+func phoneClip(_ img: RGBA8, to dst: URL, right: Int, down: Int, seenW: Int, seenH: Int) async throws {
+    try? FileManager.default.removeItem(at: dst)
+    let w = img.h, h = img.w
+    let writer = try AVAssetWriter(outputURL: dst, fileType: .mov)
+    var set = ClipVideo.settings(w: w, h: h, mbit: 20)
+    set[AVVideoCleanApertureKey] = [AVVideoCleanApertureWidthKey: seenW, AVVideoCleanApertureHeightKey: seenH,
+                                    AVVideoCleanApertureHorizontalOffsetKey: right, AVVideoCleanApertureVerticalOffsetKey: down]
+    let i = AVAssetWriterInput(mediaType: .video, outputSettings: set)
+    i.transform = CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: CGFloat(h), ty: 0)
+    let ad = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: i, sourcePixelBufferAttributes: ClipVideo.bgra)
+    writer.add(i)
+    writer.startWriting()
+    writer.startSession(atSourceTime: .zero)
+    let x0 = (w - seenW) / 2 + right, y0 = (h - seenH) / 2 + down
+    for n in 0..<8 {
+        var o: CVPixelBuffer?
+        CVPixelBufferCreate(nil, w, h, kCVPixelFormatType_32BGRA, ClipVideo.bgra as CFDictionary, &o)
+        let pb = o!
+        CVPixelBufferLockBaseAddress(pb, [])
+        let d = CVPixelBufferGetBaseAddress(pb)!.assumingMemoryBound(to: UInt8.self), row = CVPixelBufferGetBytesPerRow(pb)
+        for y in 0..<h {
+            for x in 0..<w {
+                let k = y * row + x * 4, s = (x * img.w + (img.w - 1 - y)) * 4      // vises drejet 90° med uret
+                let hide = x < x0 || x >= x0 + seenW || y < y0 || y >= y0 + seenH
+                for c in 0..<3 { d[k + 2 - c] = hide ? 0 : img.px[s + c] }
+                d[k + 3] = 255
+            }
+        }
+        CVPixelBufferUnlockBaseAddress(pb, [])
+        while !i.isReadyForMoreMediaData { try await Task.sleep(nanoseconds: 2_000_000) }
+        ad.append(pb, withPresentationTime: CMTime(value: CMTimeValue(n), timescale: 30))
+    }
+    i.markAsFinished()
+    await writer.finishWriting()
+    need(writer.status == .completed, "prøveklip med kant \(String(describing: writer.error))")
+}
+
 do {
     let clip = out.appendingPathComponent("clip.mov")
     var info = try await ClipVideo.normalize(src, to: clip)
     lap("ind \(info)")
     info.still = 0.5
+    do {
+        let full = await ClipMaker.frame(clip, at: 0.5)!
+        let phone = out.appendingPathComponent("telefon.mov"), ready = out.appendingPathComponent("telefon-klar.mov")
+        let sw = full.h - 160, sh = full.w - 120, right = 30, down = 16
+        try await phoneClip(full, to: phone, right: right, down: down, seenW: sw, seenH: sh)
+        let i = try await ClipVideo.normalize(phone, to: ready)
+        need(i.h > i.w && abs(Double(i.w) / Double(i.h) - Double(sh) / Double(sw)) < 0.005 && i.count == 8, "kun det synlige udsnit: \(i)")
+        let f = await ClipMaker.frame(ready, at: 0.1)!
+        var edge = [Double]()
+        for (x, y) in [(1, f.h / 2), (f.w - 2, f.h / 2), (f.w / 2, 1), (f.w / 2, f.h - 2)] { let k = (y * f.w + x) * 4; edge.append(Double(f.px[k]) + Double(f.px[k + 1]) + Double(f.px[k + 2])) }
+        need(edge.min()! > 90, "ingen sort stribe \(edge)")
+        let fit = StillFit.find(still: full, film: f)
+        // drejet: ned i det gemte billede = til venstre, til højre = ned
+        let want = StillFit.Box(x: Double(60 - down) / Double(full.w), y: Double(80 + right) / Double(full.h), w: Double(sh) / Double(full.w), h: Double(sw) / Double(full.h))
+        let p = fit.place, off = max(abs(p.x - want.x), abs(p.y - want.y), abs(p.w - want.w), abs(p.h - want.h))
+        need(off < 0.005, String(format: "filmen ligger på fotoet (%.4f, lighed %.2f)", off, fit.score))
+        var diff = 0.0, n = 0.0
+        for y in stride(from: 8, to: f.h - 8, by: 9) {
+            for x in stride(from: 8, to: f.w - 8, by: 9) {
+                let sx = Int((p.x + (Double(x) + 0.5) / Double(f.w) * p.w) * Double(full.w)), sy = Int((p.y + (Double(y) + 0.5) / Double(f.h) * p.h) * Double(full.h))
+                for c in 0..<3 { diff += Double(f.px[(y * f.w + x) * 4 + c]) - Double(full.px[(sy * full.w + sx) * 4 + c]); n += 1 }
+            }
+        }
+        need(abs(diff / n) < 3, String(format: "farverne er de samme (%.2f)", diff / n))
+        lap("udsnit")
+    }
     let track = try await ClipMaker.analyze(clip, info: info) { _ in }
     lap("fulgt: \(track.card ?? "?") \(track.faces.count) billeder fra \(track.faces.first!.frame)")
     need(track.card == "2C", "kortet genkendt")

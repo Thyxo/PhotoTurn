@@ -64,6 +64,8 @@ final class CardSwap: @unchecked Sendable {
     private var inCard: [Bool]
     /// Hvor det gamle kort har tryk (kendt fra `CardMatch`), lidt udvidet. nil = ukendt (kun fotoet bruges)
     private var known: [Bool]?
+    /// Det gamle kort som tegning i rect-rummet (lineært, 3 kanaler), når det er kendt
+    private var oldPrint: [Float]?
 
     /// Bevægelsessløring i et klip (rect-pixels, vandret og lodret på kortet); 0 = et stillbillede
     private let smear: (x: Float, y: Float)
@@ -133,8 +135,10 @@ final class CardSwap: @unchecked Sendable {
             let e = Int(max(smear.x, smear.y).rounded(.up))
             if e > 1 { k = Self.dilate(k, rw, rh, min(cw / 12, e)) }
             known = k
+            oldPrint = Self.flatArt(art, rot: oldRot, cw: cw, ch: ch, m: m)
         }
         analyze()
+        oldPrint = nil
     }
 
     /// Fælles tryk-farver og uskarphed for flere billeder i et klip (se `FaceSwap.calibrate`)
@@ -163,6 +167,101 @@ final class CardSwap: @unchecked Sendable {
             }
         }
         return dilate(ink, rw, rh, 2 + cw / 200)
+    }
+
+    /// Tegningen på hvidt i rect-rummet, lineært
+    static func flatArt(_ art: RGBA8, rot: Bool, cw: Int, ch: Int, m: Int) -> [Float] {
+        let rw = cw + 2 * m, rh = ch + 2 * m
+        var o = [Float](repeating: 1, count: rw * rh * 3)
+        let lut = SRGB.toLinear
+        for y in 0..<ch {
+            for x in 0..<cw {
+                var u = (Double(x) + 0.5) / Double(cw), v = (Double(y) + 0.5) / Double(ch)
+                if rot { u = 1 - u; v = 1 - v }
+                if min(u, 1 - u) < 0.02 || min(v, 1 - v) < 0.015 { continue }
+                let k = (min(art.h - 1, Int(v * Double(art.h))) * art.w + min(art.w - 1, Int(u * Double(art.w)))) * 4
+                let al = Int(art.px[k + 3])
+                for c in 0..<3 { o[((y + m) * rw + x + m) * 3 + c] = lut[min(255, (Int(art.px[k + c]) * al + 255 * (255 - al)) / 255)] }
+            }
+        }
+        return o
+    }
+
+    /// Mindste (eller største) værdi inden for `r` pixels, pr. kanal
+    static func extreme(_ a: [Float], _ w: Int, _ h: Int, _ r: Int, max top: Bool) -> [Float] {
+        var s = a, d = a
+        for horizontal in [true, false] {
+            let st = horizontal ? 3 : w * 3, len = horizontal ? w : h, lines = horizontal ? h : w
+            for l in 0..<lines {
+                for c in 0..<3 {
+                    let o = (horizontal ? l * w : l) * 3 + c
+                    for i in 0..<len {
+                        var v = s[o + i * st]
+                        for j in Swift.max(0, i - r)...Swift.min(len - 1, i + r) { let z = s[o + j * st]; v = top ? Swift.max(v, z) : Swift.min(v, z) }
+                        d[o + i * st] = v
+                    }
+                }
+            }
+            s = d
+        }
+        return d
+    }
+
+    /// Kortet er kendt: alt ved fingeren, der ikke passer med det gamle kort, er også finger (en negl med mørk lak
+    /// ligner tryk, og et genskin i lakken ligner papir). Buler ind i fingeren lukkes, så neglen bliver hel.
+    private func wholeFinger(_ finger: [Bool], print art: [Float], dist: [Float], b1: Float) -> [Bool] {
+        let n = rw * rh
+        var ys = [Int](), any = false
+        for i in 0..<n where finger[i] && dist[i] > b1 * 2 { any = true; ys.append(i / rw) }
+        guard any, ys.count > cw * ch / 2000 else { return finger }
+        let r = max(3, cw / 110) + Int((max(smear.x, smear.y) / 2).rounded(.up))
+        let lo = Self.extreme(art, rw, rh, r, max: false), hi = Self.extreme(art, rw, rh, r, max: true)
+        let red = redInk ?? SIMD3(0.7, 0.1, 0.1)
+        // tegningens mørkeste værdi pr. kanal, som kameraet ser den
+        let floor = SIMD3<Float>(blackLevel, max(blackLevel, red.y), max(blackLevel, red.z))
+        var odd = [Bool](repeating: false, count: n)
+        for i in 0..<n where inCard[i] && dist[i] > b1 {
+            var v = SIMD3<Float>(0, 0, 0), bad = false
+            for c in 0..<3 {
+                v[c] = orig[i * 3 + c] / max(1e-4, shade[i * 3 + c])
+                let a = floor[c] + (1 - floor[c]) * lo[i * 3 + c], b = floor[c] + (1 - floor[c]) * hi[i * 3 + c]
+                if v[c] < a - 0.2 || v[c] > b + 0.25 { bad = true }
+            }
+            // en neutral, svag skygge er papir
+            if bad, v.min() > 0.45, v.max() < 1.2 * v.min() { bad = false }
+            odd[i] = bad
+        }
+        odd = Self.dilate(Self.erode(odd, rw, rh, 1), rw, rh, 1)
+        // kun det, der hænger sammen med fingeren
+        var out = finger, queue = [Int]()
+        for i in 0..<n where finger[i] { queue.append(i) }
+        var head = 0
+        while head < queue.count {
+            let i = queue[head]; head += 1
+            let x = i % rw, y = i / rw
+            for j in [x > 0 ? i - 1 : -1, x < rw - 1 ? i + 1 : -1, y > 0 ? i - rw : -1, y < rh - 1 ? i + rw : -1] where j >= 0 && !out[j] && odd[j] {
+                out[j] = true
+                queue.append(j)
+            }
+        }
+        let c = max(4, cw / 20)
+        let closed = Self.erode(Self.dilate(out, rw, rh, c), rw, rh, c)
+        // men gammelt tryk mellem to fingerspidser er kortet: nås det udefra gennem tryk, der passer, tegnes det nye kort
+        var open = [Bool](repeating: false, count: n)
+        queue.removeAll(keepingCapacity: true)
+        for i in 0..<n where inCard[i] && !closed[i] && dist[i] > b1 { queue.append(i) }
+        head = 0
+        while head < queue.count {
+            let i = queue[head]; head += 1
+            let x = i % rw, y = i / rw
+            for j in [x > 0 ? i - 1 : -1, x < rw - 1 ? i + 1 : -1, y > 0 ? i - rw : -1, y < rh - 1 ? i + rw : -1]
+            where j >= 0 && !open[j] && closed[j] && !out[j] && !odd[j] && known?[j] == true {
+                open[j] = true
+                queue.append(j)
+            }
+        }
+        for i in 0..<n where closed[i] && !open[i] && dist[i] > b1 { out[i] = true }
+        return out
     }
 
     // MARK: Ret op
@@ -606,7 +705,8 @@ final class CardSwap: @unchecked Sendable {
             blackLevel = max(0.015, min(0.3, Self.percentile(blacks, 0.5)))
         } else if let r = redInk {
             // rødt tryk tager grønt og blåt næsten lige så godt som sort
-            blackLevel = max(0.015, min(0.3, (r.y + r.z) / 2))
+            // men sort er mørkere: ellers bliver spar og klør gråbrune
+            blackLevel = max(0.015, min(0.3, (r.y + r.z) / 2 * (known == nil ? 1 : 0.55)))
         }
         if !cover {
             let redG = redInk.map { max(0.12, min(0.36, 1.7 * $0.y / max(1e-4, $0.x))) } ?? 0
@@ -644,6 +744,7 @@ final class CardSwap: @unchecked Sendable {
             }
             if Self.debug { print("skygge på papiret", count) }
         }
+        if !cover, let art = oldPrint { grown = wholeFinger(grown, print: art, dist: dist, b1: b1) }
         // ikke kortets yderkant med (den tæller ikke som finger)
         fingerPixels = 0
         for i in 0..<n where grown[i] && dist[i] > b1 { fingerPixels += 1 }
